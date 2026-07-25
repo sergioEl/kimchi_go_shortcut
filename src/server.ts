@@ -1,5 +1,6 @@
 // src/server.ts
 import express from "express";
+import crypto from "crypto"; // Node.js built-in for UUIDs
 import { store } from "./store";
 import { renderPage } from "./view";
 
@@ -7,7 +8,27 @@ const app = express();
 const PORT = 3000;
 
 app.use(express.urlencoded({ extended: true }));
-app.use(express.json()); // For our new API
+app.use(express.json());
+
+// --- OBSERVABILITY MIDDLEWARE ---
+app.use((req, res, next) => {
+  // Generate a unique Request ID
+  const reqId = crypto.randomUUID();
+  
+  // Attach it to the response headers for the client
+  res.setHeader("X-Request-ID", reqId);
+  
+  // Track response time
+  const start = Date.now();
+  
+  res.on("finish", () => {
+    const ms = Date.now() - start;
+    // Log format: [req-id] METHOD /path STATUS - Xms
+    console.log(`[${reqId}] ${req.method} ${req.originalUrl} ${res.statusCode} - ${ms}ms`);
+  });
+  
+  next();
+});
 
 // --- API Routes ---
 app.get("/api/shortcuts", (req, res) => {
@@ -19,6 +40,13 @@ app.post("/api/shortcuts", (req, res) => {
 
   if (!name || !url) {
     return res.status(400).json({ error: "Name and URL are required." });
+  }
+
+  // SENSIBLE VALIDATION: Guarantee the URL is actually valid
+  try {
+    new URL(url); 
+  } catch (err) {
+    return res.status(400).json({ error: "Invalid URL provided. Must include http:// or https://" });
   }
 
   let normalized = name.trim().toLowerCase();
@@ -47,11 +75,26 @@ app.get("/:name", (req, res) => {
   const target = store.get(name);
 
   if (!target) {
-    // Basic 404 handling. In production, you'd want a proper 404 HTML template
     return res.status(404).send(renderPage(store.getAll()).replace("<h1>", `<h1>404 — go/${name} not found</h1>`));
   }
   
   res.redirect(301, target);
+});
+
+// --- GLOBAL ERROR HANDLING ---
+// Must be placed after all other routes and middleware
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const reqId = res.getHeader("X-Request-ID") || "unknown";
+  
+  // Log the actual stack trace internally with the Request ID
+  console.error(`[${reqId}] Unhandled Server Error:`, err);
+  
+  // Never leak stack traces to the user
+  if (req.path.startsWith("/api/")) {
+    res.status(500).json({ error: "Internal Server Error", requestId: reqId });
+  } else {
+    res.status(500).send(`<h1>500 - Internal Server Error</h1><p>Request ID: ${reqId}</p>`);
+  }
 });
 
 app.listen(PORT, () => {
