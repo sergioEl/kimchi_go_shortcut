@@ -4,6 +4,7 @@ const app = express();
 const PORT = 3000;
 
 app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
 
 // In-memory shortcuts store
 const shortcuts = new Map<string, string>();
@@ -74,7 +75,7 @@ function renderPage(shortcuts: [string, string][], message?: string | null): str
   </div>
 
   <script>
-    // NEW JS: Simple client-side filtering
+    // Filtering logic (from previous step)
     const searchInput = document.getElementById('search');
     const listItems = document.querySelectorAll('#shortcut-list li');
     
@@ -87,11 +88,89 @@ function renderPage(shortcuts: [string, string][], message?: string | null): str
         });
       });
     }
+
+    // NEW: API-driven form submission
+    const form = document.querySelector('form');
+    const container = document.querySelector('.card');
+    
+    // Create a dedicated error element
+    const errorEl = document.createElement('p');
+    errorEl.className = 'error';
+    errorEl.style.display = 'none';
+    form.insertAdjacentElement('afterend', errorEl);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); // Stop standard HTML submission
+      errorEl.style.display = 'none'; // Clear old errors
+      
+      const formData = new FormData(form);
+      const data = {
+        name: formData.get('name'),
+        url: formData.get('url')
+      };
+
+      try {
+        const response = await fetch('/api/shortcuts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          // Display the clean JSON error from our API
+          errorEl.textContent = result.error;
+          errorEl.style.display = 'block';
+        } else {
+          // Success! Reload to see the new shortcut 
+          // (We append the success query param we added in the previous step)
+          window.location.href = '/?success=true';
+        }
+      } catch (err) {
+        errorEl.textContent = 'A network error occurred.';
+        errorEl.style.display = 'block';
+      }
+    });
   </script>
 </body>
 </html>`;
 }
 // --- Routes ---
+
+// --- API Routes ---
+
+// GET /api/shortcuts - Returns all shortcuts as JSON
+app.get("/api/shortcuts", (req, res) => {
+  const entries = [...shortcuts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([name, url]) => ({ name, url }));
+    
+  res.json(entries);
+});
+
+// POST /api/shortcuts - Creates a new shortcut via JSON
+app.post("/api/shortcuts", (req, res) => {
+  const { name, url } = req.body;
+
+  if (!name || !url) {
+    return res.status(400).json({ error: "Name and URL are required." });
+  }
+
+  let normalized = name.trim().toLowerCase();
+  if (normalized.startsWith("go/")) normalized = normalized.slice(3);
+
+  if (!normalized || !/^[a-z0-9-]+$/.test(normalized)) {
+    return res.status(400).json({ error: "Name must be lowercase alphanumeric with hyphens only." });
+  }
+
+  if (shortcuts.has(normalized)) {
+    return res.status(409).json({ error: `go/${normalized} already exists.` });
+  }
+
+  shortcuts.set(normalized, url);
+  res.status(201).json({ message: "Shortcut created", shortcut: { name: normalized, url } });
+});
 
 // GET / — list all shortcuts (HTML page)
 app.get("/", (req, res) => {
@@ -104,40 +183,6 @@ app.get("/", (req, res) => {
   res.send(renderPage(entries, successMessage));
 });
 
-// POST / — create a shortcut
-app.post("/", (req, res) => {
-  const { name, url } = req.body;
-  const entries = [...shortcuts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-
-  if (!name || !url) {
-    return res.status(400).send(renderPage(entries).replace(
-      "</form>", 
-      '<p class="error">Name and URL are required.</p></form>'
-    ));
-  }
-
-  let normalized = name.trim().toLowerCase();
-  if (normalized.startsWith("go/")) normalized = normalized.slice(3);
-
-  if (!normalized || !/^[a-z0-9-]+$/.test(normalized)) {
-    return res.status(400).send(renderPage(entries).replace(
-      "</form>", 
-      '<p class="error">Name must be lowercase alphanumeric with hyphens only.</p></form>'
-    ));
-  }
-
-  if (shortcuts.has(normalized)) {
-    return res.status(409).send(renderPage(entries).replace(
-      "</form>", 
-      `<p class="error">go/${normalized} already exists.</p></form>`
-    ));
-  }
-
-  shortcuts.set(normalized, url);
-  
-  // Redirect with a success query parameter
-  res.redirect(303, "/?success=true");
-});
 
 // GET /:name — redirect to the shortcut URL
 app.get("/:name", (req, res) => {
