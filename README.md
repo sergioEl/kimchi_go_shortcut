@@ -11,13 +11,37 @@ npm run dev
 
 Open http://localhost:3000
 
+
+## Architecture
+
+The application is split into three core modules for maintainability:
+
+* **`src/server.ts`**: Handles Express routing, observability middleware, and global error handling.
+* **`src/store.ts`**: Encapsulates the data layer (currently an in-memory `Map`) for easy swapping to a database later.
+* **`src/view.ts`**: Manages the HTML template and client-side vanilla JavaScript.
+
 ## Usage
 
-- **View shortcuts**: `GET /`
-- **Create shortcut**: `POST /` with `name=foo&url=https://...`
-- **Visit shortcut**: `GET /foo` → 301 redirect
+### Web UI
 
-Seeded with `go/design-system`, `go/oncall`, and `go/payroll`.
+* **View & Search shortcuts:** `GET /`
+* **Visit shortcut:** `GET /foo` → 301 redirect
+
+### JSON API
+
+* **List all shortcuts:** `GET /api/shortcuts`
+* **Create shortcut:** `POST /api/shortcuts`
+
+```json
+// Request Body
+{
+  "name": "foo",
+  "url": "https://example.com"
+}
+
+```
+
+*(Seeded by default with `go/design-system`, `go/oncall`, and `go/payroll`)*
 
 ---
 
